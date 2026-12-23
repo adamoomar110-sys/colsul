@@ -1,184 +1,207 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Volume2, VolumeX, SkipForward, Play, Sparkles } from 'lucide-react';
 
 interface IntroScreenProps {
   onFinish: () => void;
 }
 
 export const IntroScreen: React.FC<IntroScreenProps> = ({ onFinish }) => {
-  const [phase, setPhase] = useState<'enter' | 'show' | 'exit'>('enter');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const finishedRef = useRef(false);
+
+  const [isMuted, setIsMuted] = useState(true);
+  const [progress, setProgress] = useState(0);
+  const [isExiting, setIsExiting] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [hasError, setHasError] = useState(false);
+
+  const triggerFinish = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    setIsExiting(true);
+    setTimeout(() => {
+      onFinish();
+    }, 450);
+  };
 
   useEffect(() => {
-    const t1 = setTimeout(() => setPhase('show'), 100);
-    const t2 = setTimeout(() => setPhase('exit'), 2800);
-    const t3 = setTimeout(() => onFinish(), 3400);
-    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
-  }, [onFinish]);
+    const video = videoRef.current;
+    if (!video) return;
+
+    const playPromise = video.play();
+    if (playPromise !== undefined) {
+      playPromise
+        .then(() => {
+          setAutoplayBlocked(false);
+        })
+        .catch(() => {
+          setAutoplayBlocked(true);
+        });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hasError) return;
+    const timer = setTimeout(() => {
+      triggerFinish();
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [hasError]);
+
+  const handleToggleMute = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const nextMuted = !isMuted;
+    video.muted = nextMuted;
+    setIsMuted(nextMuted);
+    if (!nextMuted && video.paused) {
+      video.play().catch(() => {});
+    }
+  };
+
+  const handleManualPlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.play()
+      .then(() => setAutoplayBlocked(false))
+      .catch(() => triggerFinish());
+  };
+
+  const handleTimeUpdate = () => {
+    const video = videoRef.current;
+    if (!video || !video.duration) return;
+    setProgress(Math.min(100, (video.currentTime / video.duration) * 100));
+  };
 
   return (
     <div
-      style={{
-        position: 'fixed', inset: 0, zIndex: 9999,
-        background: 'linear-gradient(135deg, #09131d 0%, #0d233a 40%, #082d2c 100%)',
-        display: 'flex', flexDirection: 'column',
-        alignItems: 'center', justifyContent: 'center',
-        transition: 'opacity 0.6s ease',
-        opacity: phase === 'exit' ? 0 : 1,
-        overflow: 'hidden',
-      }}
+      className={`fixed inset-0 z-[9999] bg-slate-950 flex flex-col justify-between overflow-hidden transition-opacity duration-500 ${
+        isExiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      }`}
     >
-      {/* Partículas de fondo */}
-      <Particles />
-
-      {/* Círculo brillante de fondo */}
-      <div style={{
-        position: 'absolute',
-        width: '600px', height: '600px',
-        borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(13,148,136,0.12) 0%, transparent 70%)',
-        animation: 'pulse-glow 2.5s ease-in-out infinite',
-      }} />
-
-      {/* Logo y contenido central */}
-      <div style={{
-        display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '26px',
-        transform: phase === 'enter' ? 'scale(0.6) translateY(30px)' : 'scale(1) translateY(0)',
-        opacity: phase === 'enter' ? 0 : 1,
-        transition: 'all 0.8s cubic-bezier(0.34, 1.56, 0.64, 1)',
-        position: 'relative', zIndex: 2,
-      }}>
-        {/* Ícono clínico animado */}
-        <div style={{
-          width: '110px', height: '110px',
-          background: 'linear-gradient(135deg, #0d9488, #0284c7)',
-          borderRadius: '32px',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          boxShadow: '0 0 60px rgba(13,148,136,0.5), 0 0 120px rgba(2,132,199,0.25)',
-          animation: 'float 3s ease-in-out infinite',
-          fontSize: '52px'
-        }}>
-          🏥
-        </div>
-
-        {/* Nombre del sistema */}
-        <div style={{ textAlign: 'center' }}>
-          <div style={{
-            fontSize: '44px', fontWeight: '900', letterSpacing: '-1px',
-            background: 'linear-gradient(90deg, #ffffff 0%, #14b8a6 50%, #38bdf8 100%)',
-            WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent',
-            lineHeight: 1.1,
-            fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
-          }}>
-            Colsul
+      {/* Video MP4 de introducción a pantalla completa */}
+      {!hasError ? (
+        <video
+          ref={videoRef}
+          src="./intro-colsul.mp4"
+          poster="./intro-poster.jpg"
+          autoPlay
+          muted={isMuted}
+          playsInline
+          preload="auto"
+          onTimeUpdate={handleTimeUpdate}
+          onEnded={triggerFinish}
+          onError={() => setHasError(true)}
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+      ) : (
+        <div className="absolute inset-0 bg-gradient-to-br from-slate-950 via-slate-900 to-teal-950 flex flex-col items-center justify-center text-center px-6">
+          <div className="w-24 h-24 rounded-3xl bg-gradient-to-tr from-teal-500 to-sky-400 flex items-center justify-center text-5xl shadow-2xl shadow-teal-500/30 mb-6">
+            🏥
           </div>
-          <div style={{
-            fontSize: '13px', color: 'rgba(203,213,225,0.95)',
-            letterSpacing: '2.5px', textTransform: 'uppercase',
-            marginTop: '8px', fontWeight: '700',
-            fontFamily: "'Plus Jakarta Sans', sans-serif",
-          }}>
+          <h1 className="text-5xl font-black tracking-tight text-white mb-2">Colsul</h1>
+          <p className="text-teal-300 text-sm font-bold uppercase tracking-[0.2em] mb-6">
             Policonsultorio Médico Multiespecialidad
-          </div>
-          <div style={{
-            fontSize: '11px', color: '#14b8a6',
-            letterSpacing: '1px', marginTop: '4px', fontWeight: '600'
-          }}>
-            15 Especialidades Médicas · 10 Consultorios
-          </div>
+          </p>
+          <button
+            type="button"
+            onClick={triggerFinish}
+            className="px-6 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm shadow-lg transition-all cursor-pointer"
+          >
+            Ingresar al Policonsultorio
+          </button>
+        </div>
+      )}
+
+      {/* Degradados sutiles arriba y abajo para legibilidad de controles */}
+      <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-slate-950/75 to-transparent pointer-events-none" />
+      <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-slate-950/85 via-slate-950/40 to-transparent pointer-events-none" />
+
+      {/* Controles superiores */}
+      <div className="relative z-10 w-full max-w-7xl mx-auto px-5 sm:px-8 pt-5 flex items-center justify-between">
+        <div className="flex items-center gap-2.5 bg-slate-950/55 backdrop-blur-md border border-white/15 px-3.5 py-2 rounded-full">
+          <span className="text-base leading-none">🏥</span>
+          <span className="text-xs font-extrabold tracking-wider text-white uppercase">Colsul</span>
+          <span className="hidden sm:inline text-[10px] font-semibold text-teal-300 border-l border-white/20 pl-2.5">
+            Startup Aura
+          </span>
         </div>
 
-        {/* Barra de progreso */}
-        <div style={{
-          width: '240px', height: '3px',
-          background: 'rgba(255,255,255,0.1)',
-          borderRadius: '999px', overflow: 'hidden',
-          marginTop: '6px',
-        }}>
-          <div style={{
-            height: '100%',
-            background: 'linear-gradient(90deg, #14b8a6, #38bdf8)',
-            borderRadius: '999px',
-            animation: 'progress-fill 2.4s ease forwards',
-            boxShadow: '0 0 12px rgba(20,184,166,0.8)',
-          }} />
-        </div>
+        <div className="flex items-center gap-2.5">
+          {!hasError && (
+            <button
+              type="button"
+              onClick={handleToggleMute}
+              aria-label={isMuted ? 'Activar sonido' : 'Silenciar sonido'}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-950/60 hover:bg-slate-900/90 backdrop-blur-md border border-white/20 text-white text-xs font-bold transition-all cursor-pointer shadow-lg"
+            >
+              {isMuted ? (
+                <>
+                  <VolumeX className="w-4 h-4 text-slate-300" />
+                  <span className="hidden sm:inline">Activar sonido</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-4 h-4 text-teal-300" />
+                  <span className="hidden sm:inline">Sonido activo</span>
+                </>
+              )}
+            </button>
+          )}
 
-        {/* Texto cargando */}
-        <div style={{
-          fontSize: '11px', color: 'rgba(148,163,184,0.7)',
-          letterSpacing: '2px', textTransform: 'uppercase',
-          animation: 'blink 1.2s ease-in-out infinite',
-          fontFamily: "'Plus Jakarta Sans', sans-serif",
-        }}>
-          Iniciando Policonsultorio...
+          <button
+            type="button"
+            onClick={triggerFinish}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-teal-600/85 hover:bg-teal-500 backdrop-blur-md border border-teal-300/40 text-white text-xs font-extrabold transition-all cursor-pointer shadow-lg shadow-teal-950/40"
+          >
+            <span>Saltar intro</span>
+            <SkipForward className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
-      {/* Footer Aura */}
-      <div style={{
-        position: 'absolute', bottom: '26px',
-        fontSize: '11px', color: 'rgba(148,163,184,0.8)',
-        letterSpacing: '1.5px', textTransform: 'uppercase',
-        fontWeight: '600'
-      }}>
-        © 2026 Aura · Startup por Omar Horacio Adamo ✦
-      </div>
+      {/* Overlay central si el navegador bloqueó el autoplay */}
+      {autoplayBlocked && !hasError && (
+        <div className="relative z-10 flex flex-col items-center justify-center gap-3 px-6">
+          <button
+            type="button"
+            onClick={handleManualPlay}
+            className="flex items-center gap-3 px-8 py-4 rounded-2xl bg-gradient-to-r from-teal-500 to-sky-500 hover:from-teal-400 hover:to-sky-400 text-white font-extrabold text-base shadow-2xl shadow-teal-950/60 border border-white/25 transition-transform hover:scale-105 cursor-pointer"
+          >
+            <Play className="w-5 h-5 fill-white" />
+            <span>Reproducir Intro</span>
+          </button>
+          <button
+            type="button"
+            onClick={triggerFinish}
+            className="text-xs font-bold text-slate-200 hover:text-white underline underline-offset-4 cursor-pointer"
+          >
+            Ingresar Directo
+          </button>
+        </div>
+      )}
 
-      {/* Estilos de animación */}
-      <style>{`
-        @keyframes float {
-          0%, 100% { transform: translateY(0px) rotate(0deg); }
-          50% { transform: translateY(-8px) rotate(1.5deg); }
-        }
-        @keyframes pulse-glow {
-          0%, 100% { transform: scale(1); opacity: 0.8; }
-          50% { transform: scale(1.15); opacity: 1; }
-        }
-        @keyframes progress-fill {
-          0% { width: 0%; }
-          100% { width: 100%; }
-        }
-        @keyframes blink {
-          0%, 100% { opacity: 0.6; }
-          50% { opacity: 1; }
-        }
-        @keyframes particle-float {
-          0% { transform: translateY(100vh) rotate(0deg); opacity: 0; }
-          10% { opacity: 0.6; }
-          90% { opacity: 0.4; }
-          100% { transform: translateY(-100px) rotate(720deg); opacity: 0; }
-        }
-      `}</style>
+      {/* Barra inferior de progreso y copyright obligatorio de Aura */}
+      <div className="relative z-10 w-full max-w-7xl mx-auto px-5 sm:px-8 pb-5 flex flex-col gap-3">
+        {!hasError && (
+          <div className="w-full h-1.5 bg-white/15 rounded-full overflow-hidden backdrop-blur-sm">
+            <div
+              className="h-full bg-gradient-to-r from-teal-400 to-sky-400 rounded-full transition-[width] duration-150 ease-linear shadow-[0_0_12px_rgba(45,212,191,0.75)]"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] font-semibold">
+          <span className="text-slate-200/90 tracking-wide">
+            Colsul · Policonsultorio Médico Multiespecialidad
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-teal-200 bg-slate-950/55 backdrop-blur-md px-3 py-1 rounded-full border border-white/10">
+            <Sparkles className="w-3 h-3 text-teal-400" />
+            © 2026 Aura. Todos los derechos reservados. Startup Aura por Omar Horacio Adamo.
+          </span>
+        </div>
+      </div>
     </div>
-  );
-};
-
-// Partículas flotantes
-const Particles: React.FC = () => {
-  const particles = Array.from({ length: 18 }, (_, i) => ({
-    id: i,
-    size: Math.random() * 4 + 2,
-    left: Math.random() * 100,
-    delay: Math.random() * 3,
-    duration: Math.random() * 5 + 5,
-    opacity: Math.random() * 0.4 + 0.1,
-  }));
-
-  return (
-    <>
-      {particles.map(p => (
-        <div key={p.id} style={{
-          position: 'absolute',
-          width: `${p.size}px`, height: `${p.size}px`,
-          borderRadius: '50%',
-          background: p.id % 3 === 0
-            ? 'rgba(20,184,166,0.6)'
-            : p.id % 3 === 1
-              ? 'rgba(56,189,248,0.5)'
-              : 'rgba(255,255,255,0.3)',
-          left: `${p.left}%`, bottom: '-10px',
-          animation: `particle-float ${p.duration}s ${p.delay}s ease-in infinite`,
-        }} />
-      ))}
-    </>
   );
 };

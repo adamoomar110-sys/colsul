@@ -11,9 +11,10 @@ const VALID_CREDENTIALS = [
 
 interface LoginProps {
   onLogin: (role: string) => void;
+  onBackToMenu?: () => void;
 }
 
-export const Login: React.FC<LoginProps> = ({ onLogin }) => {
+export const Login: React.FC<LoginProps> = ({ onLogin, onBackToMenu }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
@@ -268,6 +269,23 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
             👤 <code style={{ color: '#14b8a6' }}>admin</code> / 🔑 <code style={{ color: '#14b8a6' }}>colsul2026</code> (o <code style={{ color: '#14b8a6' }}>odonto2025</code>)<br />
             👨‍⚕️ <code style={{ color: '#14b8a6' }}>medico</code> / 🔑 <code style={{ color: '#14b8a6' }}>doctor123</code>
           </div>
+
+          {onBackToMenu && (
+            <button
+              type="button"
+              onClick={onBackToMenu}
+              style={{
+                width: '100%', marginTop: '14px', padding: '10px',
+                background: 'rgba(255,255,255,0.04)',
+                border: '1px solid rgba(255,255,255,0.1)',
+                borderRadius: '10px',
+                color: 'rgba(203,213,225,0.85)', fontSize: '12px', fontWeight: '600',
+                cursor: 'pointer', transition: 'all 0.2s ease',
+              }}
+            >
+              ← Volver al Menú Principal
+            </button>
+          )}
         </form>
 
         {/* Footer */}

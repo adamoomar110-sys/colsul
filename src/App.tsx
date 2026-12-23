@@ -5,6 +5,7 @@ import { SpecialtyRecordHub } from './components/specialties/SpecialtyRecordHub'
 import { Appointments } from './components/Appointments';
 import { Patients } from './components/Patients';
 import { Budgets } from './components/Budgets';
+import { Accounting } from './components/Accounting';
 import { Settings } from './components/Settings';
 import { Footer } from './components/Footer';
 import { IntroScreen } from './components/IntroScreen';
@@ -12,14 +13,16 @@ import { MainMenu } from './components/MainMenu';
 import { PatientBooking } from './components/PatientBooking';
 import { Login } from './components/Login';
 import { Registro } from './components/Registro';
+import { DoctorBox } from './components/DoctorBox';
 import { NewAppointmentTicket } from './components/NewAppointmentTicket';
 import { INITIAL_PATIENTS, INITIAL_APPOINTMENTS, INITIAL_BUDGETS, CONDITION_METAS, DEFAULT_CLINIC_SCHEDULE } from './data/mockData';
 import { SPECIALTIES_LIST, DEFAULT_PATIENT_SPECIALTIES } from './data/specialtiesData';
-import { Patient, Appointment, Budget, ToothFinding, AppointmentStatus, Dentist, ConditionType, ClinicalEvolution, ClinicScheduleConfig } from './types';
+import { Patient, Appointment, Budget, ToothFinding, AppointmentStatus, AppointmentPaymentStatus, Dentist, ConditionType, ClinicalEvolution, ClinicScheduleConfig, PaymentRecord, PaymentMethod } from './types';
 import { Calendar, Users, LogOut, Building2, Stethoscope, Sparkles } from 'lucide-react';
 import { apiService } from './services/apiService';
+import { generateDailyRoutineSimulation, getSpecialtyTariff } from './utils/accounting';
 
-type AppPhase = 'intro' | 'main_menu' | 'booking' | 'login' | 'registro' | 'app';
+type AppPhase = 'intro' | 'main_menu' | 'booking' | 'login' | 'registro' | 'doctor_box' | 'app';
 
 // Staff médico inicial para las 15 especialidades
 const INITIAL_DOCTORS: Dentist[] = SPECIALTIES_LIST.map((spec, i) => ({
@@ -78,6 +81,17 @@ export const App: React.FC = () => {
     return INITIAL_BUDGETS;
   });
 
+  const [payments, setPayments] = useState<PaymentRecord[]>(() => {
+    const saved = localStorage.getItem('colsul_payments');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch (e) {}
+    }
+    return [];
+  });
+
   const [selectedPatientId, setSelectedPatientId] = useState<string>(() => {
     const saved = localStorage.getItem('colsul_patients') || localStorage.getItem('odonto_patients');
     if (saved) {
@@ -101,6 +115,10 @@ export const App: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('colsul_budgets', JSON.stringify(budgets));
   }, [budgets]);
+
+  useEffect(() => {
+    localStorage.setItem('colsul_payments', JSON.stringify(payments));
+  }, [payments]);
 
   // Estado de sincronización con MySQL en Ferozo
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
@@ -245,8 +263,9 @@ export const App: React.FC = () => {
   const handleAddClinicalEvolution = (patientId: string, newEvolution: ClinicalEvolution) => {
     setPatients(prev => prev.map(p => {
       if (p.id === patientId) {
-        const updatedEvo = [newEvolution, ...(p.evolutions || [])];
-        return { ...p, evolutions: updatedEvo };
+        const updatedPatient = { ...p, evolutions: [newEvolution, ...(p.evolutions || [])] };
+        apiService.savePatient(updatedPatient).catch(e => console.warn('Error al guardar evolución en MySQL:', e));
+        return updatedPatient;
       }
       return p;
     }));
@@ -258,7 +277,9 @@ export const App: React.FC = () => {
         const updatedEvoList = (p.evolutions || []).map(e =>
           e.id === updatedEvolution.id ? updatedEvolution : e
         );
-        return { ...p, evolutions: updatedEvoList };
+        const updatedPatient = { ...p, evolutions: updatedEvoList };
+        apiService.savePatient(updatedPatient).catch(e => console.warn('Error al actualizar evolución en MySQL:', e));
+        return updatedPatient;
       }
       return p;
     }));
@@ -268,7 +289,9 @@ export const App: React.FC = () => {
     setPatients(prev => prev.map(p => {
       if (p.id === patientId) {
         const updatedEvo = (p.evolutions || []).filter(e => e.id !== evolutionId);
-        return { ...p, evolutions: updatedEvo };
+        const updatedPatient = { ...p, evolutions: updatedEvo };
+        apiService.savePatient(updatedPatient).catch(e => console.warn('Error al eliminar evolución en MySQL:', e));
+        return updatedPatient;
       }
       return p;
     }));
@@ -315,9 +338,95 @@ export const App: React.FC = () => {
   };
 
   const handleAddAppointment = (newApp: Appointment) => {
-    setAppointments([newApp, ...appointments]);
-    apiService.saveAppointment(newApp).catch(e => console.warn('Error al guardar turno en MySQL:', e));
+    const tariff = getSpecialtyTariff(newApp.specialty);
+    const enrichedApp: Appointment = {
+      ...newApp,
+      feeAmount: newApp.feeAmount && newApp.feeAmount > 0 ? newApp.feeAmount : tariff.price,
+      paidAmount: typeof newApp.paidAmount === 'number' ? newApp.paidAmount : 0,
+    };
+
+    setAppointments(prev => [enrichedApp, ...prev]);
+    apiService.saveAppointment(enrichedApp).catch(e => console.warn('Error al guardar turno en MySQL:', e));
+
+    // Si el turno ya ingresa con seña o pago total (ej. reserva online Mercado Pago), asentar en historial contable
+    if (enrichedApp.paidAmount && enrichedApp.paidAmount > 0) {
+      const paymentEntry: PaymentRecord = {
+        id: `pay-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        date: enrichedApp.date,
+        time: enrichedApp.time,
+        appointmentId: enrichedApp.id,
+        patientId: enrichedApp.patientId,
+        patientName: enrichedApp.patientName,
+        dni: enrichedApp.dni,
+        dentistName: enrichedApp.dentistName,
+        specialty: enrichedApp.specialty,
+        roomNumber: enrichedApp.roomNumber || tariff.defaultRoom,
+        concept:
+          enrichedApp.paidAmount >= (enrichedApp.feeAmount || tariff.price)
+            ? `Pago total turno — ${enrichedApp.specialty}`
+            : `Seña turno — ${enrichedApp.specialty}`,
+        amount: enrichedApp.paidAmount,
+        paymentMethod: enrichedApp.paymentMethod || (enrichedApp.origin === 'online' ? 'mercadopago' : 'efectivo'),
+        origin: enrichedApp.origin || 'consultorio',
+        status: enrichedApp.paidAmount >= (enrichedApp.feeAmount || tariff.price) ? 'acreditado' : 'seña',
+      };
+      setPayments(prev => [paymentEntry, ...prev]);
+    }
   };
+
+  const handleRegisterPayment = (
+    payment: PaymentRecord,
+    updateAppointment?: {
+      appointmentId: string;
+      totalPaid: number;
+      paymentStatus: AppointmentPaymentStatus;
+      paymentMethod: PaymentMethod;
+    }
+  ) => {
+    setPayments(prev => [payment, ...prev]);
+
+    if (updateAppointment) {
+      setAppointments(prev =>
+        prev.map(app => {
+          if (app.id === updateAppointment.appointmentId) {
+            const updated: Appointment = {
+              ...app,
+              paidAmount: updateAppointment.totalPaid,
+              paymentStatus: updateAppointment.paymentStatus,
+              paymentMethod: updateAppointment.paymentMethod,
+            };
+            if (!updated.id.startsWith('sim-')) {
+              apiService.saveAppointment(updated).catch(e => console.warn('Error al actualizar pago del turno en MySQL:', e));
+            }
+            return updated;
+          }
+          return app;
+        })
+      );
+    }
+  };
+
+  const handleLoadRoutineSimulation = () => {
+    const today = new Date().toISOString().split('T')[0];
+    const sim = generateDailyRoutineSimulation(today, dentists);
+    setAppointments(prev => [
+      ...sim.appointments,
+      ...prev.filter(a => !a.id.startsWith('sim-')),
+    ]);
+    setPayments(prev => [
+      ...sim.payments,
+      ...prev.filter(p => !p.id.startsWith('sim-')),
+    ]);
+  };
+
+  const handleClearRoutineSimulation = () => {
+    setAppointments(prev => prev.filter(a => !a.id.startsWith('sim-')));
+    setPayments(prev => prev.filter(p => !p.id.startsWith('sim-')));
+  };
+
+  const hasSimulationData =
+    appointments.some(a => a.id.startsWith('sim-')) ||
+    payments.some(p => p.id.startsWith('sim-'));
 
   const handleUpdateAppointmentStatus = (id: string, status: AppointmentStatus) => {
     setAppointments(prev => prev.map(app => {
@@ -393,6 +502,7 @@ export const App: React.FC = () => {
     }
     if (Array.isArray(backupData.appointments)) setAppointments(backupData.appointments);
     if (Array.isArray(backupData.budgets)) setBudgets(backupData.budgets);
+    if (Array.isArray(backupData.payments)) setPayments(backupData.payments);
   };
 
   const todayStr = new Date().toISOString().split('T')[0];
@@ -408,6 +518,8 @@ export const App: React.FC = () => {
       <MainMenu
         onSelectConsultorio={() => setAppPhase('login')}
         onSelectReservarTurno={() => setAppPhase('booking')}
+        onSelectDoctorBox={() => setAppPhase('doctor_box')}
+        onReplayIntro={() => setAppPhase('intro')}
       />
     );
   }
@@ -424,17 +536,62 @@ export const App: React.FC = () => {
           patients={patients}
           onAddPatient={handleAddPatient}
           dentists={dentists}
+          clinicAddress={clinicAddress}
+          clinicPhone={clinicPhone}
         />
         <NewAppointmentTicket
           appointment={latestTicketAppointment}
           onClose={() => setLatestTicketAppointment(null)}
+          clinicAddress={clinicAddress}
+          clinicPhone={clinicPhone}
         />
       </>
     );
   }
 
   if (appPhase === 'login') {
-    return <Login onLogin={(role) => { setUsuarioActivo(role); setAppPhase('registro'); }} />;
+    return (
+      <Login
+        onLogin={(role) => { setUsuarioActivo(role); setAppPhase('registro'); }}
+        onBackToMenu={() => setAppPhase('main_menu')}
+      />
+    );
+  }
+
+  if (appPhase === 'doctor_box') {
+    return (
+      <>
+        <DoctorBox
+          patients={patients}
+          appointments={appointments}
+          dentists={dentists}
+          clinicSchedule={clinicSchedule}
+          conditionColors={conditionColors}
+          selectedPatientId={selectedPatientId}
+          onSelectPatient={setSelectedPatientId}
+          onAddAppointment={handleAddAppointment}
+          onUpdateAppointmentStatus={handleUpdateAppointmentStatus}
+          onTriggerTicket={(app) => setLatestTicketAppointment(app)}
+          onAddPatient={handleAddPatient}
+          onUpdatePatient={handleUpdatePatient}
+          onUpdateOdontogramFindings={handleUpdateOdontogramFindings}
+          onAddClinicalEvolution={handleAddClinicalEvolution}
+          onUpdateClinicalEvolution={handleUpdateClinicalEvolution}
+          onDeleteClinicalEvolution={handleDeleteClinicalEvolution}
+          clinicName={clinicName}
+          clinicAddress={clinicAddress}
+          syncStatus={syncStatus}
+          onSyncNow={handleSyncAllToMySQL}
+          onBackToMenu={() => setAppPhase('main_menu')}
+        />
+        <NewAppointmentTicket
+          appointment={latestTicketAppointment}
+          onClose={() => setLatestTicketAppointment(null)}
+          clinicAddress={clinicAddress}
+          clinicPhone={clinicPhone}
+        />
+      </>
+    );
   }
 
   if (appPhase === 'registro') {
@@ -516,6 +673,7 @@ export const App: React.FC = () => {
             clinicSchedule={clinicSchedule}
             dentists={dentists}
             onAddPatient={handleAddPatient}
+            clinicAddress={clinicAddress}
           />
         )}
 
@@ -550,7 +708,21 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* 5. CONFIGURACIÓN */}
+        {/* 5. CONTABILIDAD & CAJA POR ESPECIALISTA */}
+        {activeTab === 'accounting' && (
+          <Accounting
+            appointments={appointments}
+            payments={payments}
+            dentists={dentists}
+            patients={patients}
+            onRegisterPayment={handleRegisterPayment}
+            onLoadRoutineSimulation={handleLoadRoutineSimulation}
+            onClearRoutineSimulation={handleClearRoutineSimulation}
+            hasSimulationData={hasSimulationData}
+          />
+        )}
+
+        {/* 6. CONFIGURACIÓN */}
         {activeTab === 'settings' && (
           <Settings
             clinicName={clinicName}
@@ -587,6 +759,8 @@ export const App: React.FC = () => {
       <NewAppointmentTicket
         appointment={latestTicketAppointment}
         onClose={() => setLatestTicketAppointment(null)}
+        clinicAddress={clinicAddress}
+        clinicPhone={clinicPhone}
       />
     </div>
   );

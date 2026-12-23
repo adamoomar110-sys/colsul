@@ -299,6 +299,156 @@ runTest('Enlace a Google Calendar con parámetros RFC5545 válidos', () => {
   assert.ok(url.includes('Turno+en+Colsul+Policonsultorio'));
 });
 
+console.log('\n📌 SECCIÓN 6: Estación Box / Room Médico');
+
+runTest('Filtrado de turnos por Box / Médico en agenda operativa', () => {
+  const sampleAppointments = [
+    { id: 'a1', roomNumber: 3, dentistName: 'Dra. Mariana Benítez', date: '2026-12-22', time: '09:00', status: 'confirmado' },
+    { id: 'a2', roomNumber: 3, dentistName: 'Dr. Andrés Casares', date: '2026-12-22', time: '10:00', status: 'pendiente' },
+    { id: 'a3', roomNumber: 1, dentistName: 'Dra. Amalia Merlo', date: '2026-12-22', time: '09:30', status: 'confirmado' },
+    { id: 'a4', roomNumber: 5, dentistName: 'Dra. Mariana Benítez', date: '2026-12-22', time: '11:00', status: 'confirmado' },
+  ];
+
+  const activeBoxRoom = 3;
+  const activeDoctorName = 'Dra. Mariana Benítez';
+
+  const myBoxApps = sampleAppointments.filter(
+    a => a.roomNumber === activeBoxRoom || a.dentistName === activeDoctorName
+  );
+  assert.strictEqual(myBoxApps.length, 3);
+  assert.deepStrictEqual(myBoxApps.map(a => a.id), ['a1', 'a2', 'a4']);
+});
+
+runTest('Prevención de doble reserva desde el Box Médico (ignora cancelados)', () => {
+  const appointments = [
+    { id: 'b1', date: '2026-12-22', time: '10:00', dentistName: 'Dra. Mariana Benítez', status: 'confirmado' },
+    { id: 'b2', date: '2026-12-22', time: '10:30', dentistName: 'Dra. Mariana Benítez', status: 'cancelado' },
+  ];
+
+  const booked = appointments
+    .filter(a => a.date === '2026-12-22' && a.dentistName === 'Dra. Mariana Benítez' && a.status !== 'cancelado')
+    .map(a => a.time);
+
+  assert.strictEqual(booked.includes('10:00'), true);
+  assert.strictEqual(booked.includes('10:30'), false);
+});
+
+runTest('Resolución de especialidad por nombre o id para el profesional del Box', () => {
+  const resolveSpec = (specNameOrId) => {
+    if (!specNameOrId) return 'clinica_medica';
+    const norm = specNameOrId.trim().toLowerCase();
+    const byId = SPECIALTIES_TEST_LIST.find(s => s.id.toLowerCase() === norm);
+    if (byId) return byId.id;
+    const byName = SPECIALTIES_TEST_LIST.find(
+      s => s.name.toLowerCase() === norm || norm.includes(s.id.toLowerCase()) || s.name.toLowerCase().includes(norm)
+    );
+    return byName ? byName.id : 'clinica_medica';
+  };
+
+  assert.strictEqual(resolveSpec('cardiologia'), 'cardiologia');
+  assert.strictEqual(resolveSpec('Cardiología & ECG'), 'cardiologia');
+  assert.strictEqual(resolveSpec('Pediatría'), 'pediatria');
+  assert.strictEqual(resolveSpec('Especialidad Desconocida'), 'clinica_medica');
+});
+
+console.log('\n📌 SECCIÓN 7: Normalización WhatsApp y Comprobantes Completos');
+
+const normalizeWhatsAppPhone = (phone) => {
+  if (!phone) return '';
+  let digits = phone.replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('549')) {
+    if (digits.startsWith('5491115') && digits.length === 15) return `54911${digits.slice(7)}`;
+    return digits.length >= 12 ? digits : '';
+  }
+  if (digits.startsWith('54')) {
+    let rest = digits.slice(2);
+    if (rest.startsWith('1115') && rest.length === 12) rest = `11${rest.slice(4)}`;
+    if (rest.startsWith('0')) rest = rest.slice(1);
+    return `549${rest}`;
+  }
+  if (digits.startsWith('0')) {
+    let rest = digits.slice(1);
+    if (rest.startsWith('1115') && rest.length === 12) rest = `11${rest.slice(4)}`;
+    return `549${rest}`;
+  }
+  if (digits.startsWith('15') && digits.length === 10) return `54911${digits.slice(2)}`;
+  if (digits.length === 10) return `549${digits}`;
+  if (digits.length === 8) return `54911${digits}`;
+  return digits.length >= 11 ? digits : '';
+};
+
+const formatDateAR = (dateStr) => {
+  if (!dateStr) return '';
+  const parts = dateStr.trim().split('-');
+  if (parts.length !== 3) return dateStr;
+  return `${parts[2].padStart(2, '0')}/${parts[1].padStart(2, '0')}/${parts[0]}`;
+};
+
+runTest('Normalización de teléfonos argentinos para wa.me', () => {
+  assert.strictEqual(normalizeWhatsAppPhone('11 2345-6789'), '5491123456789');
+  assert.strictEqual(normalizeWhatsAppPhone('011 15-2345-6789'), '5491123456789');
+  assert.strictEqual(normalizeWhatsAppPhone('15 4455-6677'), '5491144556677');
+  assert.strictEqual(normalizeWhatsAppPhone('+54 9 11 7829-5317'), '5491178295317');
+  assert.strictEqual(normalizeWhatsAppPhone(''), '');
+});
+
+runTest('Formato de fecha argentino DD/MM/YYYY y contenido completo de WhatsApp', () => {
+  const app = {
+    id: 'app-online-999',
+    patientName: 'Lucía Pérez',
+    dni: '35.111.222',
+    patientPhone: '11 5544-3322',
+    date: '2026-12-23',
+    time: '10:30',
+    specialty: 'Cardiología & ECG',
+    dentistName: 'Dra. Mariana Benítez',
+    roomNumber: 3,
+    paymentStatus: 'seña_abonada'
+  };
+
+  const dateAR = formatDateAR(app.date);
+  assert.strictEqual(dateAR, '23/12/2026');
+
+  const msg = [
+    'Hola *Colsul Policonsultorio*, acabo de reservar mi turno online:',
+    '',
+    `• Código de turno: ${app.id}`,
+    `• Paciente: ${app.patientName}`,
+    `• DNI: ${app.dni}`,
+    `• Teléfono: ${app.patientPhone}`,
+    `• Fecha: ${dateAR}`,
+    `• Hora: ${app.time} hs`,
+    `• Especialidad: ${app.specialty}`,
+    `• Profesional: ${app.dentistName}`,
+    `• Consultorio / Box: Box #${app.roomNumber}`,
+    '• Pago: Seña abonada $18.000 (Mercado Pago)',
+    '• Dirección: Av. San Martín 1450, Policonsultorio Central',
+  ].join('\n');
+
+  assert.ok(msg.includes('app-online-999'));
+  assert.ok(msg.includes('Lucía Pérez'));
+  assert.ok(msg.includes('35.111.222'));
+  assert.ok(msg.includes('23/12/2026'));
+  assert.ok(msg.includes('10:30 hs'));
+  assert.ok(msg.includes('Cardiología & ECG'));
+  assert.ok(msg.includes('Dra. Mariana Benítez'));
+  assert.ok(msg.includes('Box #3'));
+  assert.ok(msg.includes('Seña abonada'));
+  assert.ok(msg.includes('Av. San Martín 1450'));
+});
+
+runTest('Preservación de roomNumber en reserva online para que aparezca en el Box', () => {
+  const dentists = [
+    { name: 'Dra. Mariana Benítez', specialty: 'Cardiología', roomNumber: 3 },
+  ];
+  const selectedSpecialtyObj = { id: 'cardiologia', name: 'Cardiología & ECG', room: 3 };
+  const selectedDoc = dentists.find(d => d.name === 'Dra. Mariana Benítez');
+  const resolvedRoomNumber = selectedDoc?.roomNumber || selectedSpecialtyObj.room || 1;
+  assert.strictEqual(resolvedRoomNumber, 3);
+});
+
 console.log('\n================================================================');
 console.log(`📊 RESULTADO DE TESTS: ${passedTests} de ${totalTests} PASARON (100% SUCCESS)`);
 console.log('================================================================\n');

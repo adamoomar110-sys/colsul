@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Building2, UserPlus, Stethoscope, ShieldCheck, Phone, Mail, FileBadge, Check, Trash2, Edit2, Sparkles, Save, Download, Upload, Database, RefreshCw, AlertCircle, Palette, RotateCcw, Clock, Calendar, Server, CheckCircle2, CloudLightning, MessageCircle, Eye, Users, Lock, Unlock, KeyRound } from 'lucide-react';
 import { Dentist, Patient, Appointment, Budget, ConditionType, ClinicScheduleConfig, DayOfWeek, DaySchedule } from '../types';
 import { CONDITION_METAS, DEFAULT_CLINIC_SCHEDULE } from '../data/mockData';
+import { SPECIALTIES_LIST } from '../data/specialtiesData';
 import { apiService, AppAccessRecord } from '../services/apiService';
 
 interface SettingsProps {
@@ -85,10 +86,16 @@ export const Settings: React.FC<SettingsProps> = ({
     setTimeout(() => setScheduleSavedMessage(false), 3500);
   };
 
-  // Estado local para el formulario de nuevo Odontólogo/a
+  // Estado local para el formulario de nuevo Médico / Especialista
   const [newDentistName, setNewDentistName] = useState('');
   const [newLicense, setNewLicense] = useState('');
-  const [newSpecialty, setNewSpecialty] = useState('Odontología General & Ortodoncia');
+  const [newSpecialty, setNewSpecialty] = useState(
+    SPECIALTIES_LIST[7]?.name || 'Clínica Médica / Medicina Interna'
+  );
+  const [customSpecialty, setCustomSpecialty] = useState('');
+  const [newRoomNumber, setNewRoomNumber] = useState<number>(
+    SPECIALTIES_LIST[7]?.defaultRoom || 8
+  );
   const [newPhone, setNewPhone] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [dentistSavedMessage, setDentistSavedMessage] = useState(false);
@@ -237,19 +244,26 @@ export const Settings: React.FC<SettingsProps> = ({
     e.preventDefault();
     if (!newDentistName.trim() || !newLicense.trim()) return;
 
+    const finalSpecialty =
+      newSpecialty === '__otra__'
+        ? customSpecialty.trim() || 'Clínica Médica'
+        : newSpecialty.trim();
+
     const newDentist: Dentist = {
       id: 'dentist-' + Date.now(),
       name: newDentistName.trim(),
       licenseNumber: newLicense.trim(),
-      specialty: newSpecialty.trim(),
+      specialty: finalSpecialty,
+      roomNumber: newRoomNumber,
       phone: newPhone.trim() || '+54 9 11 0000-0000',
-      email: newEmail.trim() || 'contacto@consultorio.com',
+      email: newEmail.trim() || 'profesional@colsul.com',
       active: true
     };
 
     onAddDentist(newDentist);
     setNewDentistName('');
     setNewLicense('');
+    setCustomSpecialty('');
     setNewPhone('');
     setNewEmail('');
     setDentistSavedMessage(true);
@@ -279,7 +293,7 @@ export const Settings: React.FC<SettingsProps> = ({
     const a = document.createElement('a');
     const dateStr = new Date().toISOString().split('T')[0];
     a.href = url;
-    a.download = `backup-odontomerlo-${dateStr}.json`;
+    a.download = `backup-colsul-${dateStr}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -371,7 +385,7 @@ export const Settings: React.FC<SettingsProps> = ({
             <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">Configuración & Personalización Profesional</h2>
           </div>
           <p className="text-slate-500 text-xs mt-1">
-            Administra los datos de la clínica, odontólogos, personalización de colores del odontograma y copias de seguridad.
+            Administra los datos del policonsultorio, médicos / especialistas, personalización de colores y copias de seguridad.
           </p>
         </div>
 
@@ -601,15 +615,15 @@ export const Settings: React.FC<SettingsProps> = ({
           </form>
         </div>
 
-        {/* SECCIÓN 2: FORMULARIO DE ALTA DE ODONTÓLOGOS */}
+        {/* SECCIÓN 2: FORMULARIO DE ALTA DE MÉDICOS / ESPECIALISTAS */}
         <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
           <div className="flex items-center space-x-3 mb-6 pb-4 border-b border-slate-100">
             <div className="w-10 h-10 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center font-bold">
               <UserPlus className="w-5 h-5 text-teal-600" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-slate-900">2. Crear Nuevo/a Odontólogo/a</h3>
-              <p className="text-xs text-slate-500">Registra un nuevo profesional para atender y firmar historias clínicas.</p>
+              <h3 className="text-lg font-bold text-slate-900">2. Crear Nuevo Médico / Especialista</h3>
+              <p className="text-xs text-slate-500">Registra un nuevo médico o especialista para atender, asignar consultorio/box y firmar historias clínicas.</p>
             </div>
           </div>
 
@@ -620,7 +634,7 @@ export const Settings: React.FC<SettingsProps> = ({
                 <input
                   type="text"
                   required
-                  placeholder="Ej: Dra. Amalia Merlo"
+                  placeholder="Ej: Dr. Martín Pérez"
                   value={newDentistName}
                   onChange={e => setNewDentistName(e.target.value)}
                   className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 focus:outline-none text-sm font-semibold text-slate-800"
@@ -640,16 +654,57 @@ export const Settings: React.FC<SettingsProps> = ({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">Especialidad Principal</label>
-              <input
-                type="text"
-                placeholder="Ej: Endodoncia & Ortodoncia"
-                value={newSpecialty}
-                onChange={e => setNewSpecialty(e.target.value)}
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 focus:outline-none text-sm font-semibold text-slate-800"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">Especialidad Principal</label>
+                <select
+                  value={newSpecialty}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setNewSpecialty(val);
+                    const matched = SPECIALTIES_LIST.find(s => s.name === val);
+                    if (matched) setNewRoomNumber(matched.defaultRoom);
+                  }}
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 focus:outline-none text-sm font-semibold text-slate-800 bg-white cursor-pointer"
+                >
+                  {SPECIALTIES_LIST.map(spec => (
+                    <option key={spec.id} value={spec.name}>
+                      {spec.icon} {spec.name}
+                    </option>
+                  ))}
+                  <option value="__otra__">Otra especialidad...</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">Consultorio / Box</label>
+                <select
+                  value={newRoomNumber}
+                  onChange={e => setNewRoomNumber(Number(e.target.value))}
+                  className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 focus:outline-none text-sm font-semibold text-slate-800 bg-white cursor-pointer"
+                >
+                  {Array.from({ length: 10 }, (_, idx) => idx + 1).map(n => (
+                    <option key={n} value={n}>
+                      Box #{n}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
+
+            {newSpecialty === '__otra__' && (
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">Especificar Especialidad *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ej: Endocrinología, Reumatología, Gastroenterología..."
+                  value={customSpecialty}
+                  onChange={e => setCustomSpecialty(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-xl border border-teal-300 bg-teal-50/40 focus:ring-2 focus:ring-teal-500 focus:outline-none text-sm font-semibold text-slate-800"
+                />
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -667,7 +722,7 @@ export const Settings: React.FC<SettingsProps> = ({
                 <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">Correo Electrónico</label>
                 <input
                   type="email"
-                  placeholder="Ej: dra.merlo@odontomerlo.com"
+                  placeholder="Ej: profesional@colsul.com"
                   value={newEmail}
                   onChange={e => setNewEmail(e.target.value)}
                   className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 focus:outline-none text-sm font-semibold text-slate-800"
@@ -678,16 +733,16 @@ export const Settings: React.FC<SettingsProps> = ({
             {dentistSavedMessage && (
               <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2">
                 <Check className="w-4 h-4 text-emerald-600" />
-                <span>¡Nuevo/a Odontólogo/a dado de alta exitosamente!</span>
+                <span>¡Nuevo Médico / Especialista dado de alta exitosamente!</span>
               </div>
             )}
 
             <button
               type="submit"
-              className="w-full py-3 bg-gradient-to-r from-teal-600 to-sky-600 hover:from-teal-500 hover:to-sky-500 text-white font-extrabold text-sm rounded-xl transition-all shadow-md shadow-teal-600/20 flex items-center justify-center space-x-2"
+              className="w-full py-3 bg-gradient-to-r from-teal-600 to-sky-600 hover:from-teal-500 hover:to-sky-500 text-white font-extrabold text-sm rounded-xl transition-all shadow-md shadow-teal-600/20 flex items-center justify-center space-x-2 cursor-pointer"
             >
               <UserPlus className="w-4 h-4" />
-              <span>Registrar Odontólogo/a</span>
+              <span>Registrar Médico / Especialista</span>
             </button>
           </form>
         </div>
@@ -1179,7 +1234,7 @@ export const Settings: React.FC<SettingsProps> = ({
         </div>
       </div>
 
-      {/* SECCIÓN 6: LISTADO Y ESTADO DE ODONTÓLOGOS DEL STAFF */}
+      {/* SECCIÓN 6: LISTADO Y ESTADO DE MÉDICOS / ESPECIALISTAS DEL STAFF */}
       <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
         <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-100">
           <div className="flex items-center space-x-3">
@@ -1187,8 +1242,8 @@ export const Settings: React.FC<SettingsProps> = ({
               <Stethoscope className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-slate-900">Staff Odontológico ({dentists.length} Registrados)</h3>
-              <p className="text-xs text-slate-500">Nómina de odontólogos habilitados para atender en el consultorio.</p>
+              <h3 className="text-lg font-bold text-slate-900">Staff Médico & Especialistas ({dentists.length} Registrados)</h3>
+              <p className="text-xs text-slate-500">Nómina de médicos y especialistas habilitados para atender en el policonsultorio.</p>
             </div>
           </div>
         </div>
@@ -1231,6 +1286,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
               <div className="space-y-1 text-xs text-slate-600 pt-2 border-t border-slate-100">
                 <div><strong>Especialidad:</strong> {dentist.specialty}</div>
+                <div><strong>Consultorio:</strong> Box #{dentist.roomNumber || 1}</div>
                 <div><strong>Teléfono:</strong> {dentist.phone}</div>
                 <div><strong>Email:</strong> {dentist.email}</div>
               </div>

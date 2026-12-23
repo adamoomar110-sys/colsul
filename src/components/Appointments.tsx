@@ -7,6 +7,8 @@ import {
   Building2, CreditCard, UserPlus, Stethoscope, ChevronRight 
 } from 'lucide-react';
 import { DEFAULT_CLINIC_SCHEDULE, getDayOfWeekKey, generateTimeSlotsFromSchedule } from '../data/mockData';
+import { buildAppointmentWhatsAppText, buildWhatsAppUrl } from '../utils/whatsapp';
+import { getSpecialtyTariff } from '../utils/accounting';
 
 interface AppointmentsProps {
   appointments: Appointment[];
@@ -17,6 +19,7 @@ interface AppointmentsProps {
   clinicSchedule?: ClinicScheduleConfig;
   dentists?: Dentist[];
   onAddPatient?: (newPatient: Patient) => void;
+  clinicAddress?: string;
 }
 
 export const Appointments: React.FC<AppointmentsProps> = ({
@@ -27,7 +30,8 @@ export const Appointments: React.FC<AppointmentsProps> = ({
   onTriggerTicket,
   clinicSchedule,
   dentists,
-  onAddPatient
+  onAddPatient,
+  clinicAddress
 }) => {
   const [filterDate, setFilterDate] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<string>('todos');
@@ -154,6 +158,11 @@ export const Appointments: React.FC<AppointmentsProps> = ({
   const handleCreateAppointment = (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!isDayOpen || availableTimeSlots.length === 0) {
+      alert('El policonsultorio no atiende en la fecha seleccionada. Por favor elegí otro día.');
+      return;
+    }
+
     if (bookedSlotsList.includes(time)) {
       alert(`El horario ${time} hs ya está reservado para ${dentistName}. Por favor elija otro horario.`);
       return;
@@ -211,6 +220,8 @@ export const Appointments: React.FC<AppointmentsProps> = ({
       status: 'confirmado',
       origin: 'consultorio',
       paymentStatus: 'pendiente',
+      feeAmount: getSpecialtyTariff(specialty).price,
+      paidAmount: 0,
       dni: finalPatientDni,
       notes: notes.trim() ? notes.trim() : 'Agendado en consultorio por recepción'
     };
@@ -229,17 +240,21 @@ export const Appointments: React.FC<AppointmentsProps> = ({
   };
 
   const generateWhatsAppMessage = (app: Appointment) => {
-    const text = `Hola ${app.patientName}, te recordamos tu turno en *Colsul Policonsultorio* el día ${app.date} a las ${app.time} hs con ${app.dentistName} (${app.specialty}). Por favor confirma tu asistencia respondiendo a este mensaje. ¡Te esperamos!`;
-    const encoded = encodeURIComponent(text);
-    const cleanPhone = app.patientPhone.replace(/[^0-9]/g, '');
-    window.open(`https://wa.me/${cleanPhone}?text=${encoded}`, '_blank');
+    const text = buildAppointmentWhatsAppText(app, {
+      mode: 'recordatorio_consultorio',
+      clinicAddress,
+    });
+    const url = buildWhatsAppUrl(app.patientPhone, text);
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const generateWhatsAppImprevistoMessage = (app: Appointment) => {
-    const text = `Hola ${app.patientName}, te contactamos desde *Colsul Policonsultorio* por un imprevisto de fuerza mayor con tu turno del día ${app.date} a las ${app.time} hs (${app.specialty}). Nos gustaría reprogramar tu cita. Por favor dinos qué horario te queda cómodo. ¡Muchas gracias!`;
-    const encoded = encodeURIComponent(text);
-    const cleanPhone = app.patientPhone.replace(/[^0-9]/g, '');
-    window.open(`https://wa.me/${cleanPhone}?text=${encoded}`, '_blank');
+    const text = buildAppointmentWhatsAppText(app, {
+      mode: 'imprevisto_consultorio',
+      clinicAddress,
+    });
+    const url = buildWhatsAppUrl(app.patientPhone, text);
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const getStatusBadge = (status: AppointmentStatus) => {
@@ -380,7 +395,7 @@ export const Appointments: React.FC<AppointmentsProps> = ({
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
           <input
             type="text"
-            placeholder="Buscar por paciente, DNI, odontólogo..."
+            placeholder="Buscar por paciente, DNI, médico o especialidad..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full pl-9 pr-4 py-2 text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 focus:outline-none"

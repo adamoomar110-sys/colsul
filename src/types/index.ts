@@ -53,14 +53,33 @@ export interface ToothFinding {
   bridgeRole?: 'pilar' | 'pontico';
 }
 
+export type MedicalStudyType =
+  | 'laboratorio'
+  | 'ecg'
+  | 'radiografia'
+  | 'ecografia'
+  | 'tomografia'
+  | 'resonancia'
+  | 'espirometria'
+  | 'audiometria'
+  | 'oftalmologia'
+  | 'ginecologia'
+  | 'panoramica'
+  | 'periapical'
+  | 'oclusal'
+  | 'otro';
+
 export interface DentalXRay {
   id: string;
   date: string;
   title: string;
-  type: 'panoramica' | 'periapical' | 'oclusal' | 'tomografia';
+  type: MedicalStudyType;
+  specialty?: MedicalSpecialty | string;
   imageUrl: string;
   notes?: string;
 }
+
+export type MedicalStudy = DentalXRay;
 
 export interface HealthDeclaration {
   date: string;
@@ -80,15 +99,38 @@ export interface HealthDeclaration {
   currentMedication: string; // Medicación actual en curso
   recentSurgeries: string; // Cirugías recientes
   localAnesthesiaAllergy: boolean; // Alergia a Anestesia Local
+  // Datos clínicos generales multiespecialidad
+  bloodType?: string; // ej. 'O+', 'A-'
+  sex?: string; // 'Femenino' | 'Masculino' | 'Otro' | ''
+  birthDate?: string; // YYYY-MM-DD
+  emergencyContact?: string; // Nombre y teléfono
+  familyHistory?: string; // Antecedentes heredofamiliares
+  smokingHabit?: 'no' | 'ex_fumador' | 'activo' | '';
+  alcoholHabit?: 'no' | 'ocasional' | 'frecuente' | '';
+  physicalActivity?: 'sedentario' | 'moderada' | 'regular' | '';
+}
+
+export interface EvolutionVitals {
+  bloodPressure?: string; // ej. '120/80'
+  heartRate?: string;     // ej. '72'
+  temperature?: string;   // ej. '36.5'
+  spo2?: string;          // ej. '98'
+  weightKg?: string;      // ej. '74'
 }
 
 export interface ClinicalEvolution {
   id: string;
   date: string; // YYYY-MM-DD
-  dentistName: string; // Nombre del profesional / odontólogo/a
-  toothNumber?: number; // Pieza dental (opcional)
-  treatment: string; // Procedimiento realizado / Evolución del turno
-  notes?: string; // Observaciones clínicas, indicación de fármacos, etc.
+  dentistName: string; // Nombre del profesional médico / especialista
+  specialty?: MedicalSpecialty | string; // Especialidad de la consulta
+  reason?: string; // Motivo de consulta
+  diagnosis?: string; // Diagnóstico / Impresión clínica
+  vitals?: EvolutionVitals; // Signos vitales opcionales
+  toothNumber?: number; // Pieza dental (solo Odontología)
+  treatment: string; // Evolución clínica / Procedimiento realizado
+  prescription?: string; // Prescripción / Receta / Indicaciones
+  nextControl?: string; // Próximo control sugerido
+  notes?: string; // Observaciones clínicas adicionales
 }
 
 export type MedicalSpecialty = 
@@ -401,6 +443,7 @@ export interface Patient {
 export type AppointmentStatus = 'pendiente' | 'confirmado' | 'atendido' | 'cancelado';
 export type AppointmentOrigin = 'online' | 'consultorio';
 export type AppointmentPaymentStatus = 'pendiente' | 'seña_abonada' | 'total_abonado' | 'efectivo_consultorio';
+export type PaymentMethod = 'mercadopago' | 'efectivo' | 'transferencia' | 'obra_social' | 'tarjeta';
 
 export interface Appointment {
   id: string;
@@ -416,7 +459,28 @@ export interface Appointment {
   notes: string;
   origin?: AppointmentOrigin;
   paymentStatus?: AppointmentPaymentStatus;
+  feeAmount?: number;
+  paidAmount?: number;
+  paymentMethod?: PaymentMethod;
   dni?: string;
+}
+
+export interface PaymentRecord {
+  id: string;
+  date: string; // YYYY-MM-DD
+  time: string; // HH:MM
+  appointmentId?: string;
+  patientId?: string;
+  patientName: string;
+  dni?: string;
+  dentistName: string;
+  specialty: string;
+  roomNumber?: number;
+  concept: string;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  origin: AppointmentOrigin;
+  status: 'acreditado' | 'seña' | 'anulado';
 }
 
 export interface BudgetItem {

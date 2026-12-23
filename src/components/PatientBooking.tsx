@@ -1,8 +1,57 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Calendar, Clock, User, Phone, CreditCard, ArrowLeft, CheckCircle2, QrCode, Copy, Sparkles, MessageCircle, ShieldCheck, AlertTriangle, CalendarPlus, XCircle, ChevronLeft, ChevronRight, Stethoscope } from 'lucide-react';
+import { Calendar, Clock, User, Phone, CreditCard, ArrowLeft, CheckCircle2, QrCode, Copy, Check, Sparkles, MessageCircle, ShieldCheck, AlertTriangle, CalendarPlus, ChevronLeft, ChevronRight, Stethoscope, DoorOpen } from 'lucide-react';
 import { Appointment, ClinicScheduleConfig, DayOfWeek, Patient, Dentist } from '../types';
 import { DEFAULT_CLINIC_SCHEDULE, getDayOfWeekKey, generateTimeSlotsFromSchedule } from '../data/mockData';
 import { SPECIALTIES_LIST } from '../data/specialtiesData';
+import {
+  CLINIC_WHATSAPP_NUMBER,
+  DEFAULT_CLINIC_ADDRESS,
+  buildAppointmentWhatsAppText,
+  buildWhatsAppUrl,
+  formatDateAR,
+} from '../utils/whatsapp';
+
+const normalizeText = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
+const formatLocalDateISO = (d: Date) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const findFirstOpenDate = (schedule: ClinicScheduleConfig): string => {
+  const cursor = new Date();
+  for (let i = 0; i < 14; i++) {
+    const candidate = formatLocalDateISO(cursor);
+    const dk = getDayOfWeekKey(candidate);
+    if (schedule[dk]?.isOpen) return candidate;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return formatLocalDateISO(new Date());
+};
+
+const buildGoogleCalendarUrl = (
+  app: Appointment,
+  durationMinutes: number,
+  address: string
+) => {
+  const cleanDate = app.date.replace(/-/g, '');
+  const [h, m] = app.time.split(':').map(Number);
+  const startTotal = (isNaN(h) ? 9 : h) * 60 + (isNaN(m) ? 0 : m);
+  const endTotal = startTotal + (durationMinutes || 30);
+  const endH = String(Math.floor(endTotal / 60) % 24).padStart(2, '0');
+  const endM = String(endTotal % 60).padStart(2, '0');
+  const startStamp = `${cleanDate}T${app.time.replace(':', '')}00`;
+  const endStamp = `${cleanDate}T${endH}${endM}00`;
+  const details = `Turno en Colsul Policonsultorio (Código: ${app.id}) con ${app.dentistName} - ${app.specialty} - Box #${app.roomNumber || 1}. Paciente: ${app.patientName}${app.dni ? ` (DNI: ${app.dni})` : ''}.`;
+  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(`Turno Colsul - ${app.specialty}`)}&dates=${startStamp}/${endStamp}&details=${encodeURIComponent(details)}&location=${encodeURIComponent(address)}`;
+};
 
 export const BOOKING_SPECIALTIES = [
   { id: 'odontologia', name: 'Odontología Integral', icon: '🦷', room: 1, price: 30000, senia: 12000 },
@@ -31,6 +80,8 @@ interface PatientBookingProps {
   patients?: Patient[];
   onAddPatient?: (patient: Patient) => void;
   dentists?: Dentist[];
+  clinicAddress?: string;
+  clinicPhone?: string;
 }
 
 export const PatientBooking: React.FC<PatientBookingProps> = ({
@@ -41,15 +92,21 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
   appointments,
   patients,
   onAddPatient,
-  dentists
+  dentists,
+  clinicAddress,
+  clinicPhone
 }) => {
   const [step, setStep] = useState<'schedule' | 'details' | 'payment' | 'confirmed'>('schedule');
-  
-  // Selección de fecha y turno
-  const [selectedSpecialty, setSelectedSpecialty] = useState(BOOKING_SPECIALTIES[0].name);
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
 
   const activeSchedule = clinicSchedule || DEFAULT_CLINIC_SCHEDULE;
+  const effectiveAddress = clinicAddress?.trim() || DEFAULT_CLINIC_ADDRESS;
+  const clinicTargetPhone = clinicPhone?.trim() || CLINIC_WHATSAPP_NUMBER;
+
+  // Selección de fecha (si hoy está cerrado, toma automáticamente el primer día abierto)
+  const initialOpenDate = useMemo(() => findFirstOpenDate(activeSchedule), []);
+  const [selectedSpecialty, setSelectedSpecialty] = useState(BOOKING_SPECIALTIES[0].name);
+  const [selectedDate, setSelectedDate] = useState(initialOpenDate);
+
   const currentDayKey = getDayOfWeekKey(selectedDate);
   const currentDaySchedule = activeSchedule[currentDayKey];
   const isDayOpen = currentDaySchedule?.isOpen ?? true;
@@ -74,10 +131,13 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
 
   const [selectedDentistName, setSelectedDentistName] = useState(activeDentists[0]?.name || 'Dra. Amalia Merlo');
 
-  // Almanaque visual interactivo state
-  const todayObj = useMemo(() => new Date(), []);
-  const [viewYear, setViewYear] = useState(todayObj.getFullYear());
-  const [viewMonth, setViewMonth] = useState(todayObj.getMonth());
+  // Almanaque visual interactivo state (sincronizado con el mes de initialOpenDate)
+  const initialDateObj = useMemo(() => {
+    const [y, m, d] = initialOpenDate.split('-').map(Number);
+    return new Date(y, (m || 1) - 1, d || 1);
+  }, [initialOpenDate]);
+  const [viewYear, setViewYear] = useState(initialDateObj.getFullYear());
+  const [viewMonth, setViewMonth] = useState(initialDateObj.getMonth());
 
   const monthNames = [
     'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -173,25 +233,50 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
   // Mercado Pago y Pago
   const [paymentOption, setPaymentOption] = useState<'senia' | 'total'>('senia');
   const [copiedAlias, setCopiedAlias] = useState(false);
+  const [copiedMessage, setCopiedMessage] = useState(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+  const [bookingError, setBookingError] = useState('');
   const [newAppointmentId, setNewAppointmentId] = useState('');
+  const [confirmedAppointment, setConfirmedAppointment] = useState<Appointment | null>(null);
+  const [confirmedAmountLabel, setConfirmedAmountLabel] = useState('');
 
   const specialties = BOOKING_SPECIALTIES;
   const currentSpecialtyObj = specialties.find(s => s.name === selectedSpecialty) || specialties[0];
+  const selectedDentistObj = useMemo(
+    () => activeDentists.find(d => d.name === selectedDentistName),
+    [activeDentists, selectedDentistName]
+  );
+  const resolvedRoomNumber = selectedDentistObj?.roomNumber || currentSpecialtyObj.room || 1;
   const amountToPay = paymentOption === 'senia' ? currentSpecialtyObj.senia : currentSpecialtyObj.price;
 
   const handleSelectSpecialty = (specName: string) => {
     setSelectedSpecialty(specName);
     const spec = BOOKING_SPECIALTIES.find(s => s.name === specName);
-    if (spec) {
-      const matchDoc = activeDentists.find(d => 
-        d.specialty.toLowerCase().includes(spec.name.toLowerCase()) ||
-        spec.name.toLowerCase().includes(d.specialty.toLowerCase()) ||
-        (d.roomNumber && d.roomNumber === spec.room)
+    if (!spec) return;
+
+    const specNormId = normalizeText(spec.id);
+    const specNormBase = normalizeText(spec.name.split('&')[0].split('/')[0]);
+    const specMeta = SPECIALTIES_LIST.find(s => s.id === spec.id);
+
+    // 1. Priorizar coincidencia exacta/parcial por especialidad
+    const bySpecialty = activeDentists.find(d => {
+      const docSpec = normalizeText(d.specialty);
+      return (
+        docSpec === specNormId ||
+        docSpec.includes(specNormBase) ||
+        specNormBase.includes(docSpec)
       );
-      if (matchDoc) {
-        setSelectedDentistName(matchDoc.name);
-      }
+    });
+    // 2. Fallback por médico por defecto de la especialidad
+    const byDefaultDoctor = specMeta
+      ? activeDentists.find(d => normalizeText(d.name) === normalizeText(specMeta.defaultDoctor))
+      : undefined;
+    // 3. Último fallback por consultorio/box compartido
+    const byRoom = activeDentists.find(d => d.roomNumber && d.roomNumber === spec.room);
+
+    const matchDoc = bySpecialty || byDefaultDoctor || byRoom;
+    if (matchDoc) {
+      setSelectedDentistName(matchDoc.name);
     }
   };
 
@@ -203,6 +288,23 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
 
   const handleConfirmBooking = (e: React.FormEvent) => {
     e.preventDefault();
+    setBookingError('');
+
+    if (!nombre.trim() || !telefono.trim() || !dni.trim()) {
+      setBookingError('Completá nombre, teléfono/WhatsApp y DNI antes de confirmar.');
+      return;
+    }
+
+    if (!isDayOpen || !availableTimeSlots.includes(selectedTime)) {
+      setBookingError('La fecha u horario seleccionado no está disponible. Volvé al paso 1 para elegir otro turno.');
+      return;
+    }
+
+    if (bookedSlotsForDateAndDentist.includes(selectedTime)) {
+      setBookingError(`El horario ${selectedTime} hs ya fue reservado para ${selectedDentistName}. Elegí otro horario libre.`);
+      return;
+    }
+
     setIsProcessingPayment(true);
 
     setTimeout(() => {
@@ -212,9 +314,10 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
       // Comprobar si el paciente ya existe en la base de datos por DNI o teléfono
       let targetPatientId = 'pat-' + Date.now();
       const cleanDni = dni.trim().replace(/\./g, '');
-      const existingPatient = (patients || []).find(p => 
-        (p.dni && p.dni.replace(/\./g, '') === cleanDni) ||
-        (p.phone && p.phone.replace(/[^0-9]/g, '') === telefono.trim().replace(/[^0-9]/g, ''))
+      const cleanPhoneDigits = telefono.trim().replace(/[^0-9]/g, '');
+      const existingPatient = (patients || []).find(p =>
+        (p.dni && cleanDni && p.dni.replace(/\./g, '') === cleanDni) ||
+        (p.phone && cleanPhoneDigits && p.phone.replace(/[^0-9]/g, '') === cleanPhoneDigits)
       );
 
       if (existingPatient) {
@@ -233,10 +336,15 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
           medicalHistory: 'Paciente registrado automáticamente vía reserva online.',
           allergies: 'Sin alergias registradas',
           odontogramFindings: [],
-          notes: `Registrado vía online (${selectedSpecialty}). Seña/Pago: Mercado Pago.`
+          notes: `Registrado vía online (${selectedSpecialty} · Box #${resolvedRoomNumber}). Seña/Pago: Mercado Pago.`
         };
         onAddPatient(newPatient);
       }
+
+      const amountLabel =
+        paymentOption === 'senia'
+          ? `Seña abonada $${amountToPay.toLocaleString('es-AR')} (Mercado Pago)`
+          : `Pago total $${amountToPay.toLocaleString('es-AR')} (Mercado Pago)`;
 
       const newApp: Appointment = {
         id: generatedId,
@@ -247,20 +355,77 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
         date: selectedDate,
         time: selectedTime,
         specialty: selectedSpecialty,
+        roomNumber: resolvedRoomNumber,
         status: 'confirmado',
         origin: 'online',
         paymentStatus: paymentOption === 'senia' ? 'seña_abonada' : 'total_abonado',
+        feeAmount: currentSpecialtyObj.price,
+        paidAmount: amountToPay,
+        paymentMethod: 'mercadopago',
         dni: dni.trim(),
-        notes: `Turno reservado online por el paciente. Pago acreditado vía Mercado Pago (${paymentOption === 'senia' ? 'Seña abonada: $' + amountToPay.toLocaleString('es-AR') : 'Pago total: $' + amountToPay.toLocaleString('es-AR')}). DNI: ${dni.trim()}`
+        notes: `Turno reservado online por el paciente. ${amountLabel}. DNI: ${dni.trim()}. Box #${resolvedRoomNumber}`
       };
 
       onAddAppointment(newApp);
+      setConfirmedAppointment(newApp);
+      setConfirmedAmountLabel(amountLabel);
       if (onTriggerTicket) {
         onTriggerTicket(newApp);
       }
       setIsProcessingPayment(false);
       setStep('confirmed');
-    }, 1800);
+    }, 1200);
+  };
+
+  // Datos y URLs de WhatsApp / Calendar basados en el turno confirmado exacto
+  const finalApp: Appointment = confirmedAppointment || {
+    id: newAppointmentId || 'PENDIENTE',
+    patientId: '',
+    patientName: nombre.trim(),
+    patientPhone: telefono.trim(),
+    dentistName: selectedDentistName,
+    date: selectedDate,
+    time: selectedTime,
+    specialty: selectedSpecialty,
+    roomNumber: resolvedRoomNumber,
+    status: 'confirmado',
+    origin: 'online',
+    paymentStatus: paymentOption === 'senia' ? 'seña_abonada' : 'total_abonado',
+    dni: dni.trim(),
+    notes: '',
+  };
+
+  const receiptWhatsAppText = buildAppointmentWhatsAppText(finalApp, {
+    mode: 'comprobante_paciente',
+    clinicAddress: effectiveAddress,
+    amountLabel:
+      confirmedAmountLabel ||
+      (paymentOption === 'senia'
+        ? `Seña abonada $${amountToPay.toLocaleString('es-AR')} (Mercado Pago)`
+        : `Pago total $${amountToPay.toLocaleString('es-AR')} (Mercado Pago)`),
+  });
+  const receiptWhatsAppUrl = buildWhatsAppUrl(clinicTargetPhone, receiptWhatsAppText);
+
+  const imprevistoWhatsAppText = buildAppointmentWhatsAppText(finalApp, {
+    mode: 'imprevisto_paciente',
+    clinicAddress: effectiveAddress,
+  });
+  const imprevistoWhatsAppUrl = buildWhatsAppUrl(clinicTargetPhone, imprevistoWhatsAppText);
+
+  const googleCalendarUrl = buildGoogleCalendarUrl(
+    finalApp,
+    currentDaySchedule?.slotDurationMinutes || 30,
+    effectiveAddress
+  );
+
+  const handleCopyReceiptMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(receiptWhatsAppText);
+      setCopiedMessage(true);
+      setTimeout(() => setCopiedMessage(false), 2500);
+    } catch {
+      // ignorar
+    }
   };
 
   return (
@@ -631,10 +796,12 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
               </div>
 
               {/* Resumen breve */}
-              <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800/80 mb-6 text-xs text-slate-300 space-y-1">
+              <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800/80 mb-6 text-xs text-slate-300 space-y-1.5">
                 <div className="font-bold text-sky-400">Resumen del Turno:</div>
                 <div><strong>Especialidad:</strong> {selectedSpecialty}</div>
-                <div><strong>Fecha y Hora:</strong> {selectedDate} a las {selectedTime} hs</div>
+                <div><strong>Profesional:</strong> {selectedDentistName}</div>
+                <div><strong>Consultorio / Box:</strong> Box #{resolvedRoomNumber}</div>
+                <div><strong>Fecha y Hora:</strong> {formatDateAR(selectedDate)} a las {selectedTime} hs</div>
               </div>
 
               <div className="flex gap-3">
@@ -738,6 +905,13 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
               </div>
             </div>
 
+            {bookingError && (
+              <div className="mb-4 p-3.5 rounded-2xl bg-rose-950/60 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{bookingError}</span>
+              </div>
+            )}
+
             <form onSubmit={handleConfirmBooking}>
               <div className="flex gap-3">
                 <button
@@ -784,36 +958,47 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
             </p>
 
             {/* Tarjeta de comprobante */}
-            <div className="bg-slate-950 p-5 rounded-2xl border border-slate-800 max-w-md mx-auto text-left mb-6 text-xs text-slate-300 space-y-2">
-              <div className="flex justify-between border-b border-slate-800 pb-2">
+            <div className="bg-slate-950 p-5 rounded-2xl border border-slate-800 max-w-md mx-auto text-left mb-5 text-xs text-slate-300 space-y-2">
+              <div className="flex justify-between gap-2 border-b border-slate-800 pb-2">
                 <span className="text-slate-400">Código de Turno:</span>
-                <span className="font-mono font-bold text-teal-300">{newAppointmentId}</span>
+                <span className="font-mono font-bold text-teal-300">{finalApp.id}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span className="text-slate-400">Especialidad:</span>
-                <span className="font-bold text-white">{selectedSpecialty}</span>
+                <span className="font-bold text-white text-right">{finalApp.specialty}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Profesional:</span>
+                <span className="font-bold text-white text-right">{finalApp.dentistName}</span>
+              </div>
+              <div className="flex justify-between gap-2 items-center">
+                <span className="text-slate-400">Consultorio / Box:</span>
+                <span className="inline-flex items-center gap-1 font-bold text-violet-300 bg-violet-500/15 border border-violet-400/30 px-2 py-0.5 rounded-full">
+                  <DoorOpen className="w-3 h-3" />
+                  Box #{finalApp.roomNumber || 1}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
                 <span className="text-slate-400">Fecha y Hora:</span>
-                <span className="font-bold text-white">{selectedDate} - {selectedTime} hs</span>
+                <span className="font-bold text-white">{formatDateAR(finalApp.date)} - {finalApp.time} hs</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span className="text-slate-400">Paciente:</span>
-                <span className="font-bold text-white">{nombre} (DNI: {dni})</span>
+                <span className="font-bold text-white text-right">{finalApp.patientName} (DNI: {finalApp.dni})</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span className="text-slate-400">Teléfono:</span>
-                <span className="font-bold text-white">{telefono}</span>
+                <span className="font-bold text-white">{finalApp.patientPhone}</span>
               </div>
-              <div className="flex justify-between pt-2 border-t border-slate-800 text-teal-400 font-bold">
+              <div className="flex justify-between gap-2 pt-2 border-t border-slate-800 text-teal-400 font-bold">
                 <span>Estado de Pago:</span>
-                <span>Mercado Pago Acreditado</span>
+                <span className="text-right">{confirmedAmountLabel || 'Mercado Pago Acreditado'}</span>
               </div>
             </div>
 
             <div className="flex flex-col gap-3 max-w-md mx-auto">
               <a
-                href={`https://wa.me/5491178295317?text=Hola%20Colsul%20Policonsultorio,%20acabo%20de%20reservar%20mi%20turno%20para%20el%20${selectedDate}%20a%20las%20${selectedTime}%20hs.%20Nombre:%20${encodeURIComponent(nombre)}`}
+                href={receiptWhatsAppUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20"
@@ -822,9 +1007,27 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
                 <span>Enviar Comprobante por WhatsApp</span>
               </a>
 
+              <button
+                type="button"
+                onClick={handleCopyReceiptMessage}
+                className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-slate-200 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 border border-slate-700 cursor-pointer"
+              >
+                {copiedMessage ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="text-emerald-300">¡Mensaje completo copiado!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copiar mensaje con todos los datos del turno</span>
+                  </>
+                )}
+              </button>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <a
-                  href={`https://calendar.google.com/calendar/render?action=TEMPLATE&text=Turno+Colsul+${encodeURIComponent(selectedSpecialty)}&dates=${selectedDate.replace(/-/g, '')}T${selectedTime.replace(':', '')}00/${selectedDate.replace(/-/g, '')}T${selectedTime.replace(':', '')}00&details=Turno+en+Colsul+Policonsultorio+con+${encodeURIComponent(selectedDentistName)}`}
+                  href={googleCalendarUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="py-3 px-3 bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-md"
@@ -834,7 +1037,7 @@ export const PatientBooking: React.FC<PatientBookingProps> = ({
                 </a>
 
                 <a
-                  href={`https://wa.me/5491178295317?text=Hola%20Colsul%20Policonsultorio,%20te%20escribo%20por%20un%20imprevisto%20con%20mi%20turno%20del%20${selectedDate}%20a%20las%20${selectedTime}%20hs.%20Nombre:%20${encodeURIComponent(nombre)}`}
+                  href={imprevistoWhatsAppUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="py-3 px-3 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1.5 border border-slate-700"
